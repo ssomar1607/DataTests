@@ -1,0 +1,312 @@
+╔═══════════════════════════════════════════════════════════════════════════════╗
+║                        DATATEST APPLICATION ARCHITECTURE                       ║
+╚═══════════════════════════════════════════════════════════════════════════════╝
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                                  FRONTEND                                    │
+│                              (React + Material-UI)                           │
+├─────────────────────────────────────────────────────────────────────────────┤
+│                                                                              │
+│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐   │
+│  │   Login      │  │  Dashboard   │  │  Test List   │  │  Test Form   │   │
+│  │    Page      │  │   with KPI   │  │   Management │  │   Creation   │   │
+│  └──────────────┘  └──────────────┘  └──────────────┘  └──────────────┘   │
+│                                                                              │
+│  ┌────────────────────────────────────────────────────────────────────┐     │
+│  │                      Auth Context (JWT)                            │     │
+│  └────────────────────────────────────────────────────────────────────┘     │
+│                                                                              │
+│  ┌────────────────────────────────────────────────────────────────────┐     │
+│  │                    API Service (Axios)                             │     │
+│  └────────────────────────────────────────────────────────────────────┘     │
+│                                    │                                         │
+└────────────────────────────────────┼─────────────────────────────────────────┘
+                                     │ HTTP/REST
+                                     │
+┌────────────────────────────────────┼─────────────────────────────────────────┐
+│                                    ▼                                         │
+│                            BACKEND (FastAPI)                                 │
+├─────────────────────────────────────────────────────────────────────────────┤
+│                                                                              │
+│  ┌────────────────────────────────────────────────────────────────────┐     │
+│  │                        API ROUTERS                                 │     │
+│  ├──────────────┬──────────────┬──────────────┬──────────────────────┤     │
+│  │  Auth Router │  User Router │  Test Router │  Dashboard Router    │     │
+│  │  /auth/*     │  /users/*    │  /tests/*    │  /dashboard/*        │     │
+│  └──────────────┴──────────────┴──────────────┴──────────────────────┘     │
+│                                    │                                         │
+│                                    ▼                                         │
+│  ┌────────────────────────────────────────────────────────────────────┐     │
+│  │                       BUSINESS LOGIC                               │     │
+│  ├──────────────────┬──────────────────┬──────────────────────────────┤     │
+│  │  Test Executor   │ Trigger Service  │     Scheduler Service        │     │
+│  │                  │                  │                              │     │
+│  │  • Execute SQL   │  • Email         │  • APScheduler               │     │
+│  │  • Evaluate      │  • SQL Query     │  • Cron-based                │     │
+│  │    Conditions    │  • Webhook       │  • Background Tasks          │     │
+│  └──────────────────┴──────────────────┴──────────────────────────────┘     │
+│                                    │                                         │
+│                                    ▼                                         │
+│  ┌────────────────────────────────────────────────────────────────────┐     │
+│  │                      CORE LAYER                                    │     │
+│  ├──────────────┬──────────────┬──────────────┬──────────────────────┤     │
+│  │  Database    │  Security    │  Auth        │  Config              │     │
+│  │  (SQLAlchemy)│  (JWT+bcrypt)│  (OAuth2)    │  (Pydantic Settings) │     │
+│  └──────────────┴──────────────┴──────────────┴──────────────────────┘     │
+│                                    │                                         │
+└────────────────────────────────────┼─────────────────────────────────────────┘
+                                     │
+        ┌────────────────────────────┼────────────────────────────┐
+        │                            ▼                            │
+        │                                                         │
+┌───────▼────────┐                            ┌─────────────────▼────────┐
+│   APPLICATION  │                            │    TARGET DATABASE       │
+│    DATABASE    │                            │   (PostgreSQL/MySQL)     │
+│                │                            │                          │
+│  • users       │                            │  • Your data to test     │
+│  • tests       │                            │  • Business tables       │
+│  • executions  │                            │  • Production data       │
+│  • results     │                            │                          │
+└────────────────┘                            └──────────────────────────┘
+
+
+╔═══════════════════════════════════════════════════════════════════════════════╗
+║                              DATA FLOW DIAGRAM                                 ║
+╚═══════════════════════════════════════════════════════════════════════════════╝
+
+USER CREATES TEST
+─────────────────
+  User (Frontend)
+       │
+       │ 1. POST /api/tests
+       ▼
+  Test Router
+       │
+       │ 2. Create Test
+       ▼
+  Database (Status: PENDING)
+       │
+       │ 3. Wait for approval
+       ▼
+  Admin Reviews
+
+
+ADMIN APPROVES TEST
+────────────────────
+  Admin (Frontend)
+       │
+       │ 1. POST /api/tests/{id}/approve
+       ▼
+  Test Router
+       │
+       │ 2. Update Status: APPROVED
+       ▼
+  Database
+       │
+       │ 3. If schedule_enabled
+       ▼
+  Scheduler Service
+       │
+       │ 4. Add to APScheduler
+       └─────────┐
+                 │
+                 ▼
+           [Background Job]
+
+
+TEST EXECUTION FLOW
+───────────────────
+  Scheduler (or Manual Trigger)
+       │
+       │ 1. Execute test
+       ▼
+  Test Executor
+       │
+       │ 2. Connect to Target DB
+       ▼
+  Target Database
+       │
+       │ 3. Execute SQL Query
+       ▼
+  Test Executor
+       │
+       │ 4. Evaluate Condition
+       ├─── Success ───┐
+       │               │
+       ▼               ▼
+   Trigger     Trigger Service
+   (Failure)   (Success)
+       │               │
+       │               │
+       └───────┬───────┘
+               │
+               │ 5. Execute Triggers
+               ├── Email
+               ├── SQL Query
+               └── Webhook
+               │
+               │ 6. Save Execution
+               ▼
+         Database (TestExecution)
+
+
+╔═══════════════════════════════════════════════════════════════════════════════╗
+║                            SECURITY ARCHITECTURE                               ║
+╚═══════════════════════════════════════════════════════════════════════════════╝
+
+  ┌─────────────┐
+  │    User     │
+  └──────┬──────┘
+         │
+         │ 1. Login (username/password)
+         ▼
+  ┌──────────────────┐
+  │   Auth Router    │
+  └────────┬─────────┘
+           │
+           │ 2. Verify credentials
+           ▼
+  ┌──────────────────┐
+  │  Security Core   │
+  │  (bcrypt verify) │
+  └────────┬─────────┘
+           │
+           │ 3. Generate JWT token
+           ▼
+  ┌──────────────────┐
+  │   Return Token   │
+  └────────┬─────────┘
+           │
+           │ 4. Store in localStorage
+           ▼
+  ┌──────────────────┐
+  │    Frontend      │
+  └──────────────────┘
+
+  All subsequent requests:
+  ┌─────────────┐
+  │   Request   │ + Authorization: Bearer <token>
+  └──────┬──────┘
+         │
+         ▼
+  ┌──────────────────┐
+  │  Auth Middleware │
+  └────────┬─────────┘
+           │
+           │ Decode & Verify JWT
+           ▼
+  ┌──────────────────┐
+  │  Get User Info   │
+  └────────┬─────────┘
+           │
+           │ Check Permissions
+           ▼
+  ┌──────────────────┐
+  │  Allow/Deny      │
+  └──────────────────┘
+
+
+╔═══════════════════════════════════════════════════════════════════════════════╗
+║                          SCHEDULING ARCHITECTURE                               ║
+╚═══════════════════════════════════════════════════════════════════════════════╝
+
+  ┌─────────────────────────────────────────────────┐
+  │          APScheduler Background Service          │
+  └─────────────────────────────────────────────────┘
+                          │
+        ┌─────────────────┼─────────────────┐
+        │                 │                 │
+        ▼                 ▼                 ▼
+  ┌──────────┐      ┌──────────┐      ┌──────────┐
+  │ Job:     │      │ Job:     │      │ Job:     │
+  │ Test #1  │      │ Test #2  │      │ Test #3  │
+  │          │      │          │      │          │
+  │ Daily    │      │ Hourly   │      │ Weekly   │
+  │ 2:00 AM  │      │ on :00   │      │ Monday   │
+  └────┬─────┘      └────┬─────┘      └────┬─────┘
+       │                 │                 │
+       │ When triggered  │                 │
+       └─────────────────┼─────────────────┘
+                         │
+                         ▼
+                  ┌─────────────┐
+                  │   Execute   │
+                  │    Test     │
+                  └─────────────┘
+
+
+╔═══════════════════════════════════════════════════════════════════════════════╗
+║                              DEPLOYMENT DIAGRAM                                ║
+╚═══════════════════════════════════════════════════════════════════════════════╝
+
+DEVELOPMENT
+───────────
+  ┌──────────────┐         ┌──────────────┐
+  │   Frontend   │         │   Backend    │
+  │  Vite :3000  │◄───────►│  Uvicorn     │
+  │              │  Proxy  │  :8000       │
+  └──────────────┘         └──────┬───────┘
+                                  │
+                    ┌─────────────┼─────────────┐
+                    ▼                           ▼
+            ┌───────────────┐         ┌───────────────┐
+            │  App Database │         │ Target Database│
+            │  (SQLite)     │         │  (SQLite)      │
+            └───────────────┘         └───────────────┘
+
+
+PRODUCTION (Recommended)
+────────────────────────
+                    [Internet]
+                        │
+                        ▼
+                  ┌──────────┐
+                  │  Nginx   │
+                  │  HTTPS   │
+                  └─────┬────┘
+                        │
+           ┌────────────┼────────────┐
+           │                         │
+           ▼                         ▼
+  ┌────────────────┐      ┌────────────────────┐
+  │   Frontend     │      │   Backend (API)    │
+  │   Static Files │      │   Gunicorn         │
+  └────────────────┘      │   + Uvicorn Worker │
+                          └──────────┬─────────┘
+                                     │
+                       ┌─────────────┼─────────────┐
+                       ▼                           ▼
+              ┌────────────────┐         ┌────────────────┐
+              │  PostgreSQL    │         │ Target Database│
+              │  (Application) │         │  (Production)  │
+              └────────────────┘         └────────────────┘
+
+
+KEY COMPONENTS:
+══════════════
+
+Frontend (Port 3000)
+  → React application
+  → Material-UI components
+  → Recharts for visualization
+  → Axios for API calls
+
+Backend (Port 8000)
+  → FastAPI application
+  → JWT authentication
+  → RESTful API
+  → OpenAPI documentation
+
+Application Database
+  → Stores: users, tests, executions
+  → SQLite (dev) / PostgreSQL (prod)
+
+Target Database
+  → Your production database
+  → Where tests are executed
+  → Read-only access recommended
+
+Scheduler
+  → APScheduler background service
+  → Runs scheduled tests
+  → Independent of API requests
